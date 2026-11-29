@@ -648,6 +648,45 @@ try {
     assert.deepEqual((await firstRow(metadataSql)).metadata, before);
   });
 
+  await check("replays TEST-001 official loading end at 09:15 JST once and rolls back only this fixture", async () => {
+    const qa = JSON.parse(await readFile(path.join(ROOT, "docs/proposals/operation-plan-qa.fixture.json"), "utf8"));
+    assert.equal(qa.plan.verificationId, "QA-20261129-01");
+    const trip = qa.plan.tripId;
+    const source = qa.events.find(e => e.kind === "load" && e.edge === "end");
+    const before = await countRows("select count(*)::int as count from trip_events");
+    const session = await firstRow("select display_name, approval_status from device_profiles where device_id=$1",[DEVICE_ID]);
+    const options = { cursor: 0, advance: false };
+    await db.exec("begin");
+    try {
+      const header = tripMutation(nextMutationId(), trip, 0, {
+        start_ts: "2026-11-28T23:00:00Z", end_ts: null, odo_end: null, total_km: null, last_leg_km: null, status: "active",
+      });
+      assert.equal((await sync([header], options)).acks[0].status, "applied");
+      const facts = qa.events.map(e => eventMutation(nextMutationId(), e.id, trip, 0, {
+        type: e.kind + "_" + e.edge, ts: new Date(e.recordedAt).toISOString(), address: null,
+        geo: { lat: e.fix.lat, lng: e.fix.lng, accuracy: e.fix.accuracy },
+        extras: { [e.kind + "SessionId"]: e.pairId, fixObservedAt: e.fix.observedAt },
+      }));
+      const initial = await sync(facts, options);
+      assert.ok(initial.acks.every(ack => ack.status === "applied"));
+      const repeated = await sync(facts, options);
+      assert.ok(repeated.acks.every(ack => ack.status === "duplicate"));
+      assert.equal(await countRows("select count(*)::int as count from trip_events where trip_id=$1",[trip]),4);
+      const saved = await firstRow("select id,ts,extras,type,revision from trip_events where id=$1 and trip_id=$2 and device_id=$3 and owner_user_id=$4",
+        [source.id,trip,DEVICE_ID,OWNER_ID]);
+      assert.equal(saved.id,source.id); assert.equal(saved.type,"load_end");
+      assert.equal(new Date(saved.ts).toISOString(),"2026-11-29T00:15:00.000Z");
+      assert.equal(Number(saved.revision),1);
+      assert.equal(saved.extras.loadSessionId,source.pairId);
+      assert.equal(saved.extras.fixObservedAt,source.fix.observedAt);
+      for (const item of facts) assert.equal(await receiptCount(item.mutationId),1);
+    } finally { await db.exec("rollback"); }
+    assert.equal(await countRows("select count(*)::int as count from trip_events where trip_id=$1",[trip]),0);
+    assert.equal(await countRows("select count(*)::int as count from trip_headers where trip_id=$1",[trip]),0);
+    assert.equal(await countRows("select count(*)::int as count from trip_events"),before);
+    assert.deepEqual(await firstRow("select display_name, approval_status from device_profiles where device_id=$1",[DEVICE_ID]),session);
+  });
+
   await check("retains service-role-only RPC access, device approval, owner and input validation", async () => {
     const privileges = await firstRow(`select
       has_function_privilege('anon', 'public.tracklog_sync_v2(uuid,text,bigint,jsonb)', 'EXECUTE') as anon,
