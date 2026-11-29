@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { App as CapacitorApp } from '@capacitor/app';
 import { liveQuery } from 'dexie';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   deleteEvent,
   getEventsByTripId,
@@ -454,6 +454,7 @@ function buildTripReviewChecks(
 
 export default function TripDetail() {
   const { tripId } = useParams();
+  const showOperationIds = new URLSearchParams(useLocation().search).get('operationPlan') === '1';
   const navigate = useNavigate();
   const [vm, setVm] = useState<TripViewModel | null>(null);
   const [events, setEvents] = useState<AppEvent[]>([]);
@@ -875,6 +876,7 @@ export default function TripDetail() {
                 const distance = vm.dayRuns.find(run => run.dateKey === day.dateKey);
                 return (
                   <TripDayReport
+                    showOperationIds={showOperationIds}
                     key={day.dateKey}
                     day={day}
                     km={distance?.km}

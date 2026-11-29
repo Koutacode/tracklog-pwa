@@ -30,6 +30,8 @@ const LoginScreen = lazy(() => import('../ui/screens/LoginScreen'));
 const AdminDashboard = lazy(() => import('../ui/screens/AdminDashboard'));
 const AdminDeviceDetail = lazy(() => import('../ui/screens/AdminDeviceDetail'));
 const AdminTripDetail = lazy(() => import('../ui/screens/AdminTripDetail'));
+const OperationPlanScreen = lazy(() => import('../features/operationPlan/OperationPlanScreen'));
+const AdminOperationPlanScreen = lazy(() => import('../features/operationPlan/AdminOperationPlanScreen'));
 
 // Keep routing aligned with the Vite base URL.
 const routerBase = import.meta.env.BASE_URL;
@@ -119,12 +121,14 @@ function AppShell() {
           <Route path="/history" element={<RequireDriverProfile><HistoryScreen /></RequireDriverProfile>} />
           <Route path="/report" element={<RequireDriverProfile><ReportDashboard /></RequireDriverProfile>} />
           <Route path="/messages" element={<RequireDriverProfile><MessageInboxScreen /></RequireDriverProfile>} />
+          <Route path="/operation-plan" element={<RequireDriverProfile><OperationPlanScreen /></RequireDriverProfile>} />
           <Route path="/driver-login" element={<DriverLoginScreen />} />
           <Route path="/login" element={<LoginScreen />} />
           <Route path="/admin/login" element={<Navigate to="/login" replace />} />
           <Route path="/auth/driver/callback" element={<AuthCallbackScreen role="driver" />} />
           <Route path="/auth/admin/callback" element={<AuthCallbackScreen role="admin" />} />
           <Route path="/admin" element={<RequireAdminAccess><AdminDashboard /></RequireAdminAccess>} />
+          <Route path="/admin/operation-plan" element={<RequireAdminAccess><AdminOperationPlanScreen /></RequireAdminAccess>} />
           <Route path="/admin/devices/:deviceId" element={<RequireAdminAccess><AdminDeviceDetail /></RequireAdminAccess>} />
           <Route path="/admin/trips/:tripId" element={<RequireAdminAccess><AdminTripDetail /></RequireAdminAccess>} />
           <Route path="*" element={<NotFoundScreen />} />

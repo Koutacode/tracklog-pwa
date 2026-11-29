@@ -69,6 +69,7 @@ import {
   validateDriverProfile,
 } from './driverProfileValidation';
 import { ResidentLocation } from './residentLocationBridge';
+import { decodeJwtSessionClaims } from './nativeResidentSessionPolicy';
 import { getNativeAuthorizationEmail, resolveNativeStartupIdentity } from '../app/driverIdentityStartup';
 
 const META_DEVICE_ID = 'device_id';
@@ -564,6 +565,11 @@ export async function getDriverIdentity(): Promise<DriverIdentity> {
 
 /** Reads the Android enrollment without token refresh or any cloud request. */
 export async function getDriverStartupIdentity(): Promise<DriverIdentity | null> {
+  return (await getDriverStartupContext(false))?.identity ?? null;
+}
+
+/** Identity and subject from the same installed authorization; never asks the SDK to refresh. */
+export async function getDriverStartupContext(includeSubject = true): Promise<{ identity: DriverIdentity; ownerId: string | null } | null> {
   if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== 'android') return null;
   const authIntent = getDriverAuthIntentGeneration();
   const [{ stableDeviceKey }, authorization] = await Promise.all([
@@ -574,13 +580,14 @@ export async function getDriverStartupIdentity(): Promise<DriverIdentity | null>
     allowPersistedAuth: true,
   });
   if (!isCurrentDriverAuthIntent(authIntent)) return null;
-  return resolveNativeStartupIdentity({
+  const startup = resolveNativeStartupIdentity({
     identity,
     authorizationConfigured: authorization.configured,
     authorizationBlocked: authorization.blocked,
     authorizationEmail: getNativeAuthorizationEmail(authorization.accessToken),
     explicitSignOut: isDriverExplicitSignOutRequested(),
   });
+  return { identity: startup, ownerId: includeSubject && startup.authInitialized ? decodeJwtSessionClaims(authorization.accessToken)?.sub ?? null : null };
 }
 
 async function getProfileIdentity() {

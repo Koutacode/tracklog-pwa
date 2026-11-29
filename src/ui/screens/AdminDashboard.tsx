@@ -472,6 +472,7 @@ export default function AdminDashboard() {
             <h1 className="screen-card__title">端末一覧</h1>
           </div>
           <div className="screen-card__actions">
+            <Link to="/admin/operation-plan" className="pill-link">工程表の登録</Link>
             <button
               className="pill-link"
               disabled={refreshing}

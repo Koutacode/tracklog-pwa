@@ -83,10 +83,11 @@ function savedAddress(event: AppEvent): string | undefined {
   return typeof event.address === 'string' && event.address.trim() ? event.address.trim() : undefined;
 }
 
-function EventRow({ event, effectiveMinute, breakStartAddress }: {
+function EventRow({ event, effectiveMinute, breakStartAddress, showOperationIds }: {
   event: AppEvent;
   effectiveMinute: number | undefined;
   breakStartAddress?: string;
+  showOperationIds?: boolean;
 }) {
   const expressway = event.type === 'expressway_start' || event.type === 'expressway_end' || event.type === 'expressway';
   const ic = expressway ? getExpresswayIcDisplay(event.extras) : undefined;
@@ -96,7 +97,8 @@ function EventRow({ event, effectiveMinute, breakStartAddress }: {
   const liters = event.type === 'refuel' && typeof event.extras?.liters === 'number'
     && Number.isFinite(event.extras.liters) && event.extras.liters > 0 ? event.extras.liters : undefined;
   const automatic = typeof event.extras?.autoReason === 'string' && !!event.extras.autoReason;
-  const hasDetail = !!ic || !!(address && municipality && address !== municipality) || automatic;
+  const operationDetail = showOperationIds && ['load_start','load_end','unload_start','unload_end'].includes(event.type);
+  const hasDetail = operationDetail || !!ic || !!(address && municipality && address !== municipality) || automatic;
   return (
     <li className="trip-report-event" data-event-id={event.id} data-event-type={event.type}>
       <time dateTime={Number.isFinite(Date.parse(event.ts)) ? event.ts : undefined}>
@@ -113,6 +115,8 @@ function EventRow({ event, effectiveMinute, breakStartAddress }: {
         {hasDetail && (
           <details className="trip-report-event__details">
             <summary>記録の詳細</summary>
+            {operationDetail && <p>工程照合 · 正式イベントID <code>{event.id}</code><br />
+              元の記録時刻 {new Date(event.ts).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo', hour12: false })}（日本時間）</p>}
             {address && municipality && address !== municipality && <p>保存住所：{address}</p>}
             {ic && <p>{ic.detail}</p>}
             {automatic && <p>自動切替の記録</p>}
@@ -123,10 +127,11 @@ function EventRow({ event, effectiveMinute, breakStartAddress }: {
   );
 }
 
-export function TripDayReport({ day, km, breakStartAddresses }: {
+export function TripDayReport({ day, km, breakStartAddresses, showOperationIds }: {
   day: HistoryDay;
   km?: number;
   breakStartAddresses?: ReadonlyMap<AppEvent, string>;
+  showOperationIds?: boolean;
 }) {
   const [selectedSegment, setSelectedSegment] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
@@ -240,7 +245,7 @@ export function TripDayReport({ day, km, breakStartAddresses }: {
         <div className="trip-report-events__heading"><h3 id={`history-report-events-${day.dayIndex}`}>時刻・作業場所</h3><span>15分単位</span></div>
         {orderedEvents.length ? <ol>{orderedEvents.map(({ event, index }) => (
           <EventRow key={`${event.id}-${index}`} event={event}
-            effectiveMinute={day.effectiveMinutes[event.id]} breakStartAddress={breakStartAddresses?.get(event)} />
+            showOperationIds={showOperationIds} effectiveMinute={day.effectiveMinutes[event.id]} breakStartAddress={breakStartAddresses?.get(event)} />
         ))}</ol>
           : <p className="trip-report-events__empty">この日の記録はありません</p>}
       </section>

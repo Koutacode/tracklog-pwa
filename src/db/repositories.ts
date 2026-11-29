@@ -965,8 +965,9 @@ function buildRoutePointAnchorFromEvent(event: AppEvent): RoutePoint | null {
   };
 }
 
-async function putEventWithRoutePointTx(event: AppEvent) {
-  await db.events.put(event);
+async function putEventWithRoutePointTx(event: AppEvent, createOnly = false) {
+  if (createOnly) await db.events.add(event);
+  else await db.events.put(event);
   const routePoint = buildRoutePointAnchorFromEvent(event);
   if (routePoint) {
     await db.routePoints.put(routePoint);
@@ -1467,8 +1468,17 @@ function requireOpenToggle(events: AppEvent[], group: BasicToggleGroup): string 
   return open;
 }
 
+type WorkToggleInput = {
+  tripId: string;
+  geo?: Geo;
+  address?: string;
+  occurredAt?: string;
+  fixObservedAt?: number;
+  source?: { ownerUserId: string; originDeviceId: string };
+};
+
 async function startBasicToggleOperation(
-  params: { tripId: string; geo?: Geo; address?: string; occurredAt?: string },
+  params: WorkToggleInput,
   group: BasicToggleGroup,
   notifyReason: string,
 ): Promise<{ sessionId: string; event: AppEvent }> {
@@ -1486,10 +1496,12 @@ async function startBasicToggleOperation(
       occurredAt: params.occurredAt,
       extras: {
         [group.key]: sessionId,
+        ...(params.fixObservedAt !== undefined ? { fixObservedAt: params.fixObservedAt } : {}),
         reportMinDurationMinutes: REPORT_MIN_DURATION_MINUTES,
       },
     });
-    await putEventWithRoutePointTx(event);
+    if (params.source) Object.assign(event, params.source);
+    await putEventWithRoutePointTx(event, true);
   });
   if (!event) throw new Error(`${group.label}開始イベントを保存できませんでした`);
   notifyRemoteMutation(notifyReason);
@@ -1497,7 +1509,7 @@ async function startBasicToggleOperation(
 }
 
 async function endBasicToggleOperation(
-  params: { tripId: string; geo?: Geo; address?: string; occurredAt?: string },
+  params: WorkToggleInput,
   group: BasicToggleGroup,
   notifyReason: string,
 ): Promise<AppEvent> {
@@ -1512,9 +1524,13 @@ async function endBasicToggleOperation(
       geo: params.geo,
       address: params.address,
       occurredAt: params.occurredAt,
-      extras: open === LEGACY_TOGGLE_SESSION_ID ? undefined : { [group.key]: open },
+      extras: open === LEGACY_TOGGLE_SESSION_ID ? undefined : {
+        [group.key]: open,
+        ...(params.fixObservedAt !== undefined ? { fixObservedAt: params.fixObservedAt } : {}),
+      },
     });
-    await putEventWithRoutePointTx(event);
+    if (params.source) Object.assign(event, params.source);
+    await putEventWithRoutePointTx(event, true);
   });
   if (!event) throw new Error(`${group.label}終了イベントを保存できませんでした`);
   notifyRemoteMutation(notifyReason);
@@ -1522,7 +1538,7 @@ async function endBasicToggleOperation(
 }
 
 // Load (積込) operations
-export async function startLoad(params: { tripId: string; geo?: Geo; address?: string; occurredAt?: string }) {
+export async function startLoad(params: WorkToggleInput) {
   const { sessionId } = await startBasicToggleOperation(
     params,
     BASIC_TOGGLE_GROUPS[2],
@@ -1531,12 +1547,12 @@ export async function startLoad(params: { tripId: string; geo?: Geo; address?: s
   return { loadSessionId: sessionId };
 }
 
-export async function endLoad(params: { tripId: string; geo?: Geo; address?: string; occurredAt?: string }) {
+export async function endLoad(params: WorkToggleInput) {
   await endBasicToggleOperation(params, BASIC_TOGGLE_GROUPS[2], 'event-load_end');
 }
 
 // Unload (荷卸) operations
-export async function startUnload(params: { tripId: string; geo?: Geo; address?: string; occurredAt?: string }) {
+export async function startUnload(params: WorkToggleInput) {
   const { sessionId } = await startBasicToggleOperation(
     params,
     BASIC_TOGGLE_GROUPS[3],
@@ -1545,7 +1561,7 @@ export async function startUnload(params: { tripId: string; geo?: Geo; address?:
   return { unloadSessionId: sessionId };
 }
 
-export async function endUnload(params: { tripId: string; geo?: Geo; address?: string; occurredAt?: string }) {
+export async function endUnload(params: WorkToggleInput) {
   await endBasicToggleOperation(params, BASIC_TOGGLE_GROUPS[3], 'event-unload_end');
 }
 
