@@ -213,4 +213,54 @@ $operation_plan_validate$;
 revoke all on function public.tracklog_operation_plan_validate_insert() from public, anon, authenticated, service_role;
 create trigger tracklog_operation_plan_validate_insert before insert on public.tracklog_operation_plans
 for each row execute function public.tracklog_operation_plan_validate_insert();
+-- Manual confirmation is an insert-only association between already synced facts.
+create table public.tracklog_operation_links (
+  plan_id uuid not null references public.tracklog_operation_plans(id),
+  pair_id uuid not null,
+  stop_id uuid not null,
+  start_id text not null,
+  end_id text not null,
+  start_at timestamptz not null,
+  end_at timestamptz not null,
+  primary key (plan_id, pair_id),
+  unique (plan_id, stop_id),
+  unique (plan_id, start_id),
+  unique (plan_id, end_id),
+  check (start_id <> end_id and start_at <= end_at)
+);
+alter table public.tracklog_operation_links enable row level security;
+revoke all on public.tracklog_operation_links from public, anon, authenticated, service_role;
+grant select, insert on public.tracklog_operation_links to authenticated;
+
+-- The parent plan's SELECT policy applies its current approval and active-trip checks.
+create policy operation_links_read on public.tracklog_operation_links
+for select to authenticated using (
+  exists (select 1 from public.tracklog_operation_plans p where p.id = plan_id)
+);
+create policy operation_links_confirm on public.tracklog_operation_links
+for insert to authenticated with check (
+  exists (
+    select 1 from public.tracklog_operation_plans p
+    cross join lateral jsonb_array_elements(p.body->'stops') stop
+    join public.trip_events first_event on first_event.id = tracklog_operation_links.start_id
+    join public.trip_events last_event on last_event.id = tracklog_operation_links.end_id
+    where p.id = tracklog_operation_links.plan_id and p.owner_user_id = (select auth.uid())
+      and stop->>'id' = tracklog_operation_links.stop_id::text
+      and first_event.trip_id = p.trip_id and last_event.trip_id = p.trip_id
+      and first_event.device_id = p.device_id and last_event.device_id = p.device_id
+      and first_event.owner_user_id = p.owner_user_id and last_event.owner_user_id = p.owner_user_id
+      and first_event.type = (stop->>'kind') || '_start'
+      and last_event.type = (stop->>'kind') || '_end'
+      and first_event.ts = tracklog_operation_links.start_at and last_event.ts = tracklog_operation_links.end_at
+      and first_event.extras->>((stop->>'kind') || 'SessionId') = tracklog_operation_links.pair_id::text
+      and last_event.extras->>((stop->>'kind') || 'SessionId') = tracklog_operation_links.pair_id::text
+      and not exists (
+        select 1 from public.trip_events extra
+        where extra.trip_id = p.trip_id and extra.owner_user_id = p.owner_user_id and extra.device_id = p.device_id
+          and extra.type in ('load_start','load_end','unload_start','unload_end')
+          and extra.extras->>(split_part(extra.type, '_', 1) || 'SessionId') = tracklog_operation_links.pair_id::text
+          and extra.id not in (first_event.id, last_event.id)
+      )
+  )
+);
 commit;

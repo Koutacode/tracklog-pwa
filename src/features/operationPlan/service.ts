@@ -7,10 +7,10 @@ import { runRemoteSync } from '../../services/remoteSync';
 import { getDriverIdentity, getDriverStartupContext } from '../../services/remoteAuth';
 import { getDriverAuthIntentGeneration } from '../../services/driverAuthMutationLock';
 import { ROUTE_TRACKING_SYNC_EVENT } from '../../app/routeTrackingSignal';
-import { parsePlan, type Plan, type Fix, type WorkEvent } from './model';
+import { parsePlan, derivePairs, type Plan, type Fix, type WorkEvent, type WorkPair, type StopLink } from './model';
 import { equalContent } from './equal';
 
-export type StoredPlan = { id: string; deviceId: string; ownerUserId: string; body: Plan };
+export type StoredPlan = { id: string; deviceId: string; ownerUserId: string; body: Plan; links?: StopLink[] };
 type Context = { deviceId: string; ownerUserId: string; tripId: string | null };
 class PlanCache extends Dexie {
   plans!: Table<StoredPlan, string>;
@@ -20,6 +20,7 @@ class PlanCache extends Dexie {
   }
 }
 const store = new PlanCache();
+const LINK_TABLE = 'tracklog_operation_links';
 const PLAN_TABLE = 'tracklog_operation_plans';
 const kinds = ['load_start', 'load_end', 'unload_start', 'unload_end'] as const;
 function client() {
@@ -100,6 +101,11 @@ export async function fetchConfirmedPlan(c: Context, cache = true) {
   const plan = fromPlanRow(result.data[0]);
   if (!planMatches(plan, c)) throw new Error('対象が一致しません。');
   await serverActive(plan);
+  const links = await client().from(LINK_TABLE)
+    .select('pair_id,stop_id,start_id,end_id,start_at,end_at').eq('plan_id', plan.id);
+  requireTransport(links);
+  if (links.error) throw new Error('予定との紐付けを取得できません。');
+  plan.links = links.data ?? [];
   await requireContext(plan);
   if (cache) await store.plans.put(plan);
   return plan;
@@ -244,4 +250,25 @@ export async function registerConfirmedPlan(json: string, expectedTripId: string
   const { confirmedBy: _savedBy, confirmedAt: _savedAt, ...savedBody } = checked.body;
   if (checked.ownerUserId !== input.ownerUserId || checked.deviceId !== input.deviceId || !equalContent(savedBody, unconfirmed)) throw new Error('同じ工程表IDに異なる計画が保存されています。運行係の確認が必要です。');
   return checked.id;
+}
+
+export async function confirmStopLink(plan: StoredPlan, displayed: WorkPair, stopId: string, stillParked: () => boolean) {
+  const generation = getDriverAuthIntentGeneration();
+  await requireContext(plan);
+  const server = await readRemotePlan(plan.id);
+  const pairs = derivePairs(server.plan.body, server.events, server.plan.links);
+  const pair = pairs.find(p => p.pairId === displayed.pairId);
+  const stop = plan.body.stops.find(s => s.id === stopId);
+  if (!pair?.canAssign || !pair.start || !pair.end || !stop || stop.kind !== pair.kind ||
+      !equalContent(pair.start, displayed.start) || !equalContent(pair.end, displayed.end) ||
+      pairs.some(p => p !== pair && p.stopId === stopId)) {
+    throw new Error('正式記録が未同期、変更済み、または予定が使用済みです。読み直してください。');
+  }
+  await requireContext(plan);
+  if (generation !== getDriverAuthIntentGeneration() || !stillParked()) throw new Error('停車状態と本人・対象便を確認してください。');
+  const { error } = await client().from(LINK_TABLE).insert({
+    plan_id: plan.id, pair_id: pair.pairId, stop_id: stopId, start_id: pair.start.id, end_id: pair.end.id,
+    start_at: new Date(pair.start.recordedAt).toISOString(), end_at: new Date(pair.end.recordedAt).toISOString(),
+  });
+  if (error) throw new Error('紐付けを確認できません。同じ操作を繰り返す前に計画を読み直してください。');
 }

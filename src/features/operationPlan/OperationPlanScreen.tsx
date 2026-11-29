@@ -4,6 +4,7 @@ import { onDriverAuthStateChange } from '../../services/remoteAuth';
 import { Link, useLocation } from 'react-router-dom';
 import { derivePairs, type WorkEvent, type WorkKind, type WorkPair } from './model';
 import {
+  confirmStopLink,
   fetchConfirmedPlan,
   loadCachedPlan,
   localSnapshot,
@@ -26,7 +27,7 @@ const actionStyle = { minHeight: 52, padding: '12px 14px', fontSize: 16, width: 
 const gridStyle = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 10 };
 
 function pairStatus(pair: WorkPair) {
-  if (pair.complete) return '完了';
+  if (pair.complete) return pair.manual ? '完了（本人確認）' : '完了';
   if (pair.start && !pair.end && pair.reason === '終了待ち') return '作業中';
   return '確認待ち';
 }
@@ -50,12 +51,13 @@ export default function OperationPlanScreen() {
   const [parked, setParked] = useState(false);
   const parkedRef = useRef(false);
   const [identityVersion, setIdentityVersion] = useState(0);
-  function confirmParked(value: boolean) { parkedRef.current = value; setParked(value); }
+  function confirmParked(value: boolean) { parkedRef.current = value; setParked(value); if (!value) setChoice(null); }
 
   const mounted = useRef(false);
   const viewGeneration = useRef(0);
 
-  const pairs = useMemo(() => plan ? derivePairs(plan.body, events) : [], [plan, events]);
+  const [choice, setChoice] = useState<{ planId: string; pair: WorkPair; stopId: string } | null>(null);
+  const pairs = useMemo(() => plan ? derivePairs(plan.body, events, plan.links) : [], [plan, events]);
   const unresolved = pairs.filter(pair => !pair.complete && pairStatus(pair) === '確認待ち');
   const active = pairs.find(pair => pair.start && !pair.end);
   const next = plan?.body.stops.find(stop => !pairs.some(pair => pair.stopId === stop.id && pair.complete)
@@ -238,6 +240,21 @@ export default function OperationPlanScreen() {
     setMessage('サーバーから工程表と作業記録を取得しました。');
   });
 
+  function saveChoice() {
+    if (!plan || !choice || choice.planId !== plan.id) return;
+    const selected = plan;
+    void run('予定への紐付け', async generation => {
+      const current = () => mounted.current && viewGeneration.current === generation && parkedRef.current && document.visibilityState === 'visible';
+      await confirmStopLink(selected, choice.pair, choice.stopId, current);
+      if (!current()) return;
+      setChoice(null);
+      const refreshed = await fetchConfirmedPlan(await readOperationContext());
+      if (!refreshed || refreshed.id !== selected.id) throw new Error('保存後に対象便が変わりました。');
+      await updateLocal(refreshed, generation);
+      if (current()) setMessage('元の作業時刻を保持して予定に紐付けました。');
+    });
+  }
+
   const canRecord = parked && !!plan && !!context?.tripId && context.tripId === plan.body.tripId && !busy && !loading;
   const openKind = (kind: WorkKind) => pairs.some(pair => pair.kind === kind && pair.start && !pair.end);
 
@@ -331,6 +348,21 @@ export default function OperationPlanScreen() {
                   <strong>{kindName(pair.kind)}</strong>
                   <span>開始 {time(pair.start?.recordedAt)} → 終了 {time(pair.end?.recordedAt)}</span>
                   <span>{pair.reason}</span>
+                  {!readOnly && pair.canAssign && (
+                    <label>紐付ける予定
+                      <select disabled={!parked || busy} value={choice?.pair === pair && choice.planId === plan.id ? choice.stopId : ''}
+                        onChange={e => setChoice(e.target.value ? {planId: plan.id, pair, stopId: e.target.value} : null)}>
+                        <option value="">予定を選択</option>
+                        {plan.body.stops.filter(s => s.kind === pair.kind && !pairs.some(p => p !== pair && p.stopId === s.id)).map(s =>
+                          <option key={s.id} value={s.id}>{s.label} · {time(s.scheduledAt)}</option>)}
+                      </select>
+                    </label>
+                  )}
+                  {!readOnly && choice?.pair === pair && choice.planId === plan.id && (
+                    <button type="button" disabled={!parked || busy} onClick={saveChoice}>
+                      {plan.body.stops.find(s => s.id === choice.stopId)?.label}に紐付けて確定
+                    </button>
+                  )}
                 </li>
               ))}</ul> : <p>確認待ちはありません。</p>}
             </section>

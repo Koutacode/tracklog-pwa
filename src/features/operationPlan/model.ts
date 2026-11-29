@@ -34,7 +34,13 @@ export type WorkEvent = {
   fix: Fix | null;
 };
 export type StopMatch = { stopId: string | null; reason: string };
+export type StopLink = {
+  pair_id: string; stop_id: string; start_id: string; end_id: string;
+  start_at: string; end_at: string;
+};
 export type WorkPair = {
+  canAssign?: boolean;
+  manual?: boolean;
   pairId: string;
   kind: WorkKind;
   start: WorkEvent | null;
@@ -166,7 +172,7 @@ function fingerprint(e: WorkEvent): string {
 }
 
 /** Repeated identical IDs are one fact; any ambiguity leaves the group incomplete. Never mutates input. */
-export function derivePairs(plan: Plan, events: readonly WorkEvent[]): WorkPair[] {
+export function derivePairs(plan: Plan, events: readonly WorkEvent[], links: readonly StopLink[] = []): WorkPair[] {
   let checked: Plan;
   try { checked = parsePlan(plan); } catch { return []; }
   if (!Array.isArray(events)) return [];
@@ -225,6 +231,22 @@ export function derivePairs(plan: Plan, events: readonly WorkEvent[]): WorkPair[
         else if (!last.stopId) result.reason = `終了時: ${last.reason}`;
         else if (first.stopId !== last.stopId) { result.stopId = null; result.reason = '開始と終了の予定が一致しません'; }
         else { result.complete = true; result.reason = '一致'; }
+        const link = links.find(row => row.pair_id === pairId);
+        if (link) {
+          const stop = checked.stops.find(s => s.id === link.stop_id && s.kind === result.kind);
+          if (stop && link.start_id === start.id && link.end_id === end.id &&
+              Date.parse(link.start_at) === start.recordedAt && Date.parse(link.end_at) === end.recordedAt) {
+            result.stopId = stop.id;
+            result.complete = true;
+            result.manual = true;
+            result.reason = '本人確認済み';
+          } else {
+            result.complete = false;
+            result.reason = '紐付け時の正式記録と一致しません';
+          }
+        } else {
+          result.canAssign = !result.complete;
+        }
       }
     }
     pairs.push(result);

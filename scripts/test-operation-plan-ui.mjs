@@ -35,7 +35,7 @@ const asServerPlan = () => ({ id: planId, trip_id: tripId, device_id: deviceId, 
 
 const fixture = {
   now: jst('09:00'), offline: false, loseResponse: false, plans: new Map(), events: new Map(), calls: [],
-  watchCalls: 0, clearCalls: 0, position: { lat: 0, lng: 0, accuracy: 8 }, deferPosition: false, queuedPositions: [],
+  links: [], watchCalls: 0, clearCalls: 0, position: { lat: 0, lng: 0, accuracy: 8 }, deferPosition: false, queuedPositions: [],
   identity: { configured: true, deviceId, displayName: '架空運転者', vehicleLabel: '架空車', email: null, phone: '', authInitialized: true, profileComplete: true, approvalStatus: 'approved' },
 };
 Date.now = () => fixture.now;
@@ -77,6 +77,15 @@ class Query {
       const row = this.table === 'device_profiles' ? {device_id:deviceId,auth_user_id:ownerId,approval_status:fixture.approval}
         : {trip_id:tripId,device_id:deviceId,owner_user_id:ownerId,status:fixture.active?'active':'closed',end_ts:null};
       return { data:this.filters.every(([field,value]) => row[field] === value) ? row : null,error:null };
+    }
+    if (this.table === 'tracklog_operation_links') {
+      if (this.mode === 'select') return { data: clone(fixture.links.filter(row => this.filters.every(([k,v]) => row[k] === v))), error: null };
+      assert.equal(this.mode,'insert');
+      if (fixture.links.some(row => row.plan_id === this.row.plan_id && (row.pair_id === this.row.pair_id || row.stop_id === this.row.stop_id))) {
+        return { data:null, error:{message:'synthetic conflict'} };
+      }
+      fixture.links.push(clone(this.row));
+      return {data:null,error:null};
     }
     assert.ok(['tracklog_operation_plans','trip_events'].includes(this.table));
     if (this.table === 'trip_events') assert.equal(this.mode,'select');
@@ -210,7 +219,7 @@ async function reset({ cached = false } = {}) {
   await unmount();
   fixture.unreachable=false; fixture.offline = false; fixture.loseResponse = false; fixture.calls.length = 0; fixture.watchCalls = 0; fixture.clearCalls = 0;
   fixture.failEventId = null; fixture.now = jst('09:00'); fixture.position = { lat: 0, lng: 0, accuracy: 8 }; fixture.deferPosition = false; fixture.queuedPositions.length = 0;
-  fixture.plans.clear(); fixture.plans.set(planId, asServerPlan()); fixture.events.clear();
+  fixture.links.length=0; fixture.plans.clear(); fixture.plans.set(planId, asServerPlan()); fixture.events.clear();
   callsToSender=0; sent=[]; posted.clear(); fixture.dropAfterCommit=false; fixture.user=ownerId; fixture.native=true; fixture.sdkUser=false; fixture.approval='approved'; fixture.active=true;
   fixture.identity.deviceId=deviceId; fixture.identity.approvalStatus='approved';
   await cache.plans.clear();
@@ -342,6 +351,42 @@ test('official work, route, report and scoped reconnect', async t => {
     assert.equal((await works()).length,2); assert.match(screenText(),/候補が複数/);
     assert.ok(!(await app.localSnapshot(p)).events.some(e=>!e.id));
     assert.ok(app.derivePairs(p.body,(await app.localSnapshot(p)).events).every(x=>!x.complete));
+  });
+  await t.test('driver explicitly assigns a synced pending pair and reads it on another screen without changing formal events', async () => {
+    await reset({cached:true}); fixture.position=null;
+    await mount(); await parked(); await click('積込開始'); fixture.now=jst('09:15'); await click('積込終了');
+    await wake(); await settle();
+    const saved=clone(await works()), serverRows=clone([...fixture.events.values()]);
+    assert.equal(saved.length,2); assert.equal(serverRows.length,2);
+    const choose=()=>rendered.root.findByType('select');
+    await act(async()=>{choose().props.onChange({target:{value:planBody.stops[0].id}});});
+    assert.equal(fixture.links.length,0);
+    await click('に紐付けて確定');
+    assert.equal(fixture.links.length,1,screenText());
+    assert.deepEqual(await works(),saved); assert.deepEqual([...fixture.events.values()],serverRows);
+    assert.ok(screenText().includes('完了（本人確認）'),screenText());
+    await mount('/operation-plan?read=1&plan='+planId); await click('サーバーから読み直す');
+    assert.ok(screenText().includes('完了（本人確認）')); assert.equal(rendered.root.findAllByType('select').length,0);
+    assert.ok(saved.every(e=>screenText().includes(e.id)));
+  });
+  await t.test('unplanned and ambiguous synced pairs require an explicit choice; competing confirmations save one link', async () => {
+    for (const ambiguous of [false,true]) {
+      await reset({cached:true});
+      const selected=clone(storedPlan);
+      if (ambiguous) selected.body.stops.push({...selected.body.stops[0],id:crypto.randomUUID(),label:'架空倉庫C'});
+      else fixture.position={lat:5,lng:5,accuracy:4};
+      fixture.plans.set(planId,{...asServerPlan(),body:selected.body});
+      await cache.plans.put(selected);
+      await mount(); await parked(); await click('積込開始'); fixture.now=jst('09:15'); await click('積込終了');
+      await wake(); await settle();
+      const server=await app.readRemotePlan(planId);
+      const [pair]=app.derivePairs(server.plan.body,server.events,server.plan.links);
+      assert.equal(pair.canAssign,true); assert.match(pair.reason,ambiguous?/候補が複数/:/予定外/);
+      assert.equal(fixture.links.length,0);
+      const attempts=await Promise.allSettled([0,1].map(()=>app.confirmStopLink(server.plan,pair,planBody.stops[0].id,()=>true)));
+      assert.equal(attempts.filter(r=>r.status==='fulfilled').length,1);
+      assert.equal(fixture.links.length,1); assert.equal(fixture.events.size,2);
+    }
   });
   await t.test('stale home action, tab race, provider pause or scope switch cannot append unexpected events',async()=>{
     await reset({cached:true}); fixture.offline=true; await mount(); await parked();
