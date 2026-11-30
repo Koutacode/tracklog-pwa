@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { liveQuery } from 'dexie';
 import { onDriverAuthStateChange } from '../../services/remoteAuth';
 import { Link, useLocation } from 'react-router-dom';
+import { PreTripPlanPreview } from './PreTripPlanPreview';
 import { derivePairs, type WorkEvent, type WorkKind, type WorkPair } from './model';
 import {
   confirmStopLink,
@@ -280,15 +281,18 @@ export default function OperationPlanScreen() {
         ) : (
           <>
             {loading ? <p role="status">端末と運行を確認しています…</p>
-              : !context?.tripId ? <p>運行開始後、運行係が確認した工程表を読み込めます。運行が複数ある場合も、ここから自動で選びません。</p> : null}
+              : context?.noOpenTrip ? (
+                <PreTripPlanPreview key={JSON.stringify([context.ownerUserId, context.deviceId])}
+                  ownerUserId={context.ownerUserId} deviceId={context.deviceId} />
+              ) : context && !context.tripId ? <p>進行中の運行をひとつに特定できません。ホームで現在の運行を確認してください。</p> : null}
             {context?.tripId && <details>
               <summary style={{ minHeight: 44, cursor: 'pointer' }}>運行係へ伝える運行ID</summary>
               <p className="settings-note">便番号とは別の、今回の運行を識別するIDです。</p>
               <code style={{ display: 'block', userSelect: 'all', overflowWrap: 'anywhere', padding: '8px 0' }}>{context.tripId}</code>
             </details>}
-            <button className="pill-link" type="button" style={actionStyle} disabled={busy || loading || !context?.tripId} onClick={() => void load()}>
+            {context?.tripId && <button className="pill-link" type="button" style={actionStyle} disabled={busy || loading} onClick={() => void load()}>
               {busy ? '処理しています…' : '計画を読み込む'}
-            </button>
+            </button>}
           </>
         )}
         {!readOnly && plan && visiblePlanId !== plan.id && (
@@ -367,7 +371,7 @@ export default function OperationPlanScreen() {
               ))}</ul> : <p>確認待ちはありません。</p>}
             </section>
           </>
-        ) : !loading && !readOnly ? <p>工程表は未読込です。未登録の予定を完了にすることはありません。</p> : null}
+        ) : !loading && !readOnly && context?.tripId && !plan ? <p>まだ予定は表示されていません。運行係が登録したら「計画を読み込む」を押してください。</p> : null}
       </div>
     </div>
   );

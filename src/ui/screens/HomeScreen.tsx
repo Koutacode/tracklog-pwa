@@ -911,6 +911,9 @@ export default function HomeScreen() {
                     disabled={operationsDisabled}
                     onClick={() => setOdoDialog({ kind: 'trip_start' })}
                   />
+                  <Link className="home-record-review" to="/operation-plan">
+                    出発前の予定を見る<span>運行開始せずに確認</span>
+                  </Link>
                 </div>
               </div>
               <HomeAiSummaryCard
@@ -923,7 +926,6 @@ export default function HomeScreen() {
           <details id="home-stopped-more" className="home-detail-drawer home-stopped-more">
             <summary>その他</summary>
             <div className="home-detail-drawer__links">
-              <Link to="/operation-plan">工程表</Link>
               <Link to="/settings">同期・端末設定</Link>
               {canOpenAdmin && <Link to="/admin">管理画面</Link>}
             </div>
@@ -1103,6 +1105,9 @@ export default function HomeScreen() {
           voiceError={voiceError}
         />
 
+        <Link className="home-record-review" to="/operation-plan">
+          運行工程表<span>配車の予定・次の行き先</span>
+        </Link>
         <Link className="home-record-review" to={`/trip/${tripId}`}>
           記録を確認・修正<span>IC名・時刻・日報</span>
         </Link>
@@ -1111,7 +1116,6 @@ export default function HomeScreen() {
           <summary>詳細・設定</summary>
           <div className="home-detail-drawer__links">
             <Link to={`/trip/${tripId}`}>運行詳細</Link>
-            <Link to="/operation-plan">工程表</Link>
             {canOpenAdmin && <Link to="/admin">管理画面</Link>}
             <Link to="/settings">同期・端末設定</Link>
             {isNative && <button type="button" onClick={() => setNativeSettingsOpen(true)}>位置記録の設定</button>}
