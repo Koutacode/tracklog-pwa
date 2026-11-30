@@ -188,7 +188,21 @@ export default function OperationPlanScreen() {
 
   const load = () => run('計画の読込', async generation => {
     const latest = await readOperationContext();
-    const selected = await fetchConfirmedPlan(latest);
+    let selected: StoredPlan | null;
+    try {
+      selected = await fetchConfirmedPlan(latest);
+    } catch (cause) {
+      if (!(cause instanceof PlanTransportUnavailable)) throw cause;
+      if (!mounted.current || generation !== viewGeneration.current) return;
+      const cached = await loadCachedPlan(latest);
+      if (!mounted.current || generation !== viewGeneration.current) return;
+      if (!cached) throw new Error('通信できず、この便の工程表は端末にありません。電波が戻ってから読み込んでください。');
+      await updateLocal(cached, generation);
+      if (mounted.current && generation === viewGeneration.current) {
+        setMessage('通信できないため、端末に保存済みの工程表を表示しています。最新の配車は電波が戻ってから確認してください。');
+      }
+      return;
+    }
     if (!mounted.current || generation !== viewGeneration.current) return;
     setContext(latest);
     if (!selected) {
