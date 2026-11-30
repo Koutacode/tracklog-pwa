@@ -90,6 +90,7 @@ export async function fetchConfirmedPlan(c: Context, cache = true) {
   if (!c.tripId) return null;
   const result = await client().from(PLAN_TABLE).select('*').eq('owner_user_id', c.ownerUserId)
     .eq('device_id', c.deviceId).eq('trip_id', c.tripId).limit(2);
+  requireTransport(result);
   if (result.error || (result.data?.length ?? 0) > 1) throw new Error('確認済み工程表を特定できません。');
   if (!result.data?.length) {
     if (cache) {

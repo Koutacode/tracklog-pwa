@@ -78,6 +78,9 @@ class Query {
         : {trip_id:tripId,device_id:deviceId,owner_user_id:ownerId,status:fixture.active?'active':'closed',end_ts:null};
       return { data:this.filters.every(([field,value]) => row[field] === value) ? row : null,error:null };
     }
+    if (this.table === 'tracklog_operation_plans' && this.mode === 'select' && fixture.planReadDenied) {
+      return { data: null, status: 403, error: { message: 'synthetic permission denied' } };
+    }
     if (this.table === 'tracklog_operation_links') {
       if (this.mode === 'select') return { data: clone(fixture.links.filter(row => this.filters.every(([k,v]) => row[k] === v))), error: null };
       assert.equal(this.mode,'insert');
@@ -217,7 +220,7 @@ async function mount(entry = '/operation-plan') {
 }
 async function reset({ cached = false } = {}) {
   await unmount();
-  fixture.unreachable=false; fixture.offline = false; fixture.loseResponse = false; fixture.calls.length = 0; fixture.watchCalls = 0; fixture.clearCalls = 0;
+  fixture.planReadDenied=false; fixture.unreachable=false; fixture.offline = false; fixture.loseResponse = false; fixture.calls.length = 0; fixture.watchCalls = 0; fixture.clearCalls = 0;
   fixture.failEventId = null; fixture.now = jst('09:00'); fixture.position = { lat: 0, lng: 0, accuracy: 8 }; fixture.deferPosition = false; fixture.queuedPositions.length = 0;
   fixture.links.length=0; fixture.plans.clear(); fixture.plans.set(planId, asServerPlan()); fixture.events.clear();
   callsToSender=0; sent=[]; posted.clear(); fixture.dropAfterCommit=false; fixture.user=ownerId; fixture.native=true; fixture.sdkUser=false; fixture.approval='approved'; fixture.active=true;
@@ -342,6 +345,25 @@ test('official work, route, report and scoped reconnect', async t => {
     await parked(); await click('積込開始'); assert.equal((await works()).length,1);
     assert.equal(callsToSender,0); fixture.unreachable=false; await wake();
     assert.equal(fixture.events.size,1);
+  });
+  await t.test('manual load distinguishes loss of connection, verified cache and server refusal',async()=>{
+    await reset({cached:true}); fixture.offline=true; await mount();
+    await click('計画を読み込む');
+    assert.match(screenText(),/端末に保存済みの工程表を表示しています/);
+    assert.match(screenText(),/架空倉庫A/);
+    assert.equal(fixture.watchCalls,0);
+    assert.equal((await works()).length,0);
+
+    await reset(); fixture.unreachable=true; await mount();
+    await click('計画を読み込む');
+    assert.match(screenText(),/この便の工程表は端末にありません/);
+    assert.doesNotMatch(screenText(),/まだ登録されていません/);
+
+    await reset({cached:true}); await mount();
+    fixture.planReadDenied=true;
+    await click('計画を読み込む');
+    assert.match(screenText(),/確認済み工程表を特定できません/);
+    assert.doesNotMatch(screenText(),/端末に保存済みの工程表を表示しています/);
   });
   await t.test('failed anchor transaction rolls back the new official event, then records once',async()=>{
     await reset({cached:true}); fixture.offline=true; await mount(); await parked();
