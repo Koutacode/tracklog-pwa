@@ -234,6 +234,44 @@ export async function readRemotePlan(id: string) {
   await requireContext(plan);
   return { plan, events: project(plan, rows) };
 }
+/** Uses the installed driver's existing session, never a separate admin credential. */
+export async function registerDriverPlan(
+  draft: Pick<Plan, 'id' | 'tripId' | 'serviceNumber' | 'stops'>,
+  stillParked: () => boolean,
+) {
+  const generation = getDriverAuthIntentGeneration();
+  const c = await readOperationContext();
+  if (!c.tripId || draft.tripId !== c.tripId) throw new Error('進行中の運行を確認してください。');
+  const { confirmedBy: _by, confirmedAt: _at, ...body } = parsePlan({
+    ...draft, confirmedBy: c.ownerUserId, confirmedAt: new Date().toISOString(),
+  });
+  const expected: StoredPlan = { id: body.id, ownerUserId: c.ownerUserId, deviceId: c.deviceId,
+    body: { ...body, confirmedBy: c.ownerUserId, confirmedAt: new Date().toISOString() } };
+  await serverActive(expected);
+  await requireContext(expected);
+  if (generation !== getDriverAuthIntentGeneration() || !stillParked()) {
+    throw new Error('停車状態または本人・対象便が変わりました。');
+  }
+  const submitted = await client().from(PLAN_TABLE).upsert({
+    id: body.id, owner_user_id: c.ownerUserId, device_id: c.deviceId, trip_id: c.tripId, body,
+  }, { onConflict: 'id', ignoreDuplicates: true });
+  // A dropped response can mean the request committed. Read back the same record,
+  // including the full contents, before calling it a success or permitting a retry.
+  const saved = await fetchConfirmedPlan(c, false);
+  if (!saved) {
+    if (submitted.error) throw new Error('登録を確認できません。通信、端末承認、運行開始の同期を確認してください。');
+    throw new Error('保存結果を確認できません。「計画を読み込む」で確認してください。');
+  }
+  const { confirmedAt: _savedAt, confirmedBy, ...savedBody } = saved.body;
+  if (confirmedBy !== c.ownerUserId || !equalContent(savedBody, body)) {
+    throw new Error('この便には別の工程表が登録済みです。上書きせず「計画を読み込む」で確認してください。');
+  }
+  await requireContext(saved);
+  if (generation !== getDriverAuthIntentGeneration()) throw new Error('本人・対象便を確認できません。');
+  await store.plans.put(saved);
+  return saved;
+}
+
 export async function registerConfirmedPlan(json: string, expectedTripId: string): Promise<string> {
   if (!adminAccessSupabase) throw new Error('管理者の認証を確認してください。');
   const input = JSON.parse(json);

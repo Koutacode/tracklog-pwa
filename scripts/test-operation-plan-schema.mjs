@@ -46,14 +46,14 @@ await test('operation-plan SQL proposal / isolated PGlite contract', async t => 
       revoke all on function tracklog_private.is_tracklog_admin() from public;
       grant usage on schema auth, tracklog_private to authenticated;
       grant execute on function auth.jwt(), auth.uid(), tracklog_private.is_tracklog_admin() to authenticated;
-      create table public.device_profiles(device_id text primary key, auth_user_id uuid, approval_status text not null);
+      create table public.device_profiles(device_id text primary key, auth_user_id uuid, approval_status text not null, latest_trip_id text);
       create table public.trip_headers(trip_id text primary key, device_id text not null, owner_user_id uuid not null, status text default 'active', end_ts timestamptz);
       create table public.trip_events(id text primary key, trip_id text, owner_user_id uuid, device_id text, type text, ts timestamptz, extras jsonb);
       grant select on public.trip_events to authenticated;
       insert into public.device_profiles values
-        ('${device}','${OWNER}','approved'),
-        ('fixture-pending-device','${OWNER}','pending'),
-        ('fixture-other-device','${OTHER}','approved');
+        ('${device}','${OWNER}','approved','${TRIP}'),
+        ('fixture-pending-device','${OWNER}','pending',null),
+        ('fixture-other-device','${OTHER}','approved',null);
       insert into public.trip_headers values ('${TRIP}','${device}','${OWNER}');
       alter table public.device_profiles enable row level security;
       alter table public.trip_headers enable row level security;
@@ -184,6 +184,37 @@ await test('operation-plan SQL proposal / isolated PGlite contract', async t => 
       assert.equal((await db.query('select count(*)::int as n from trip_events')).rows[0].n,0);
       await db.query('delete from tracklog_operation_plans where id=$1 and trip_id=$2',[PLAN,TRIP]);
       assert.equal((await db.query('select id from tracklog_operation_plans')).rows.length,0);
+    });
+    await t.test('owner-only registration uses existing session, consent attribution and active approved target', async () => {
+      const candidate = resolve(here, '../docs/proposals/operation-plan-owner-registration.sql');
+      if (!existsSync(candidate)) return;
+      await db.exec(readFileSync(candidate, 'utf8'));
+      for (const [user, anonymous] of [[OTHER,false],[OWNER,true]]) {
+        await signIn(user, anonymous);
+        await denied(() => insertPlan());
+      }
+      await signIn(OWNER);
+      await denied(() => insertPlan(planBody(), {device:'fixture-pending-device'}));
+      await denied(() => insertPlan(planBody(), {confirmedBy:ADMIN}));
+      for (const query of [
+        "update device_profiles set latest_trip_id=null where device_id=$1",
+        "update device_profiles set approval_status='pending' where device_id=$1",
+      ]) {
+        await db.exec('reset role'); await db.query(query,[device]);
+        await signIn(OWNER); await denied(() => insertPlan());
+        await db.exec('reset role'); await db.query("update device_profiles set latest_trip_id=$1, approval_status='approved' where device_id=$2",[TRIP,device]);
+      }
+      await db.exec('reset role'); await db.query("update trip_headers set status='closed' where trip_id=$1",[TRIP]);
+      await signIn(OWNER); await denied(() => insertPlan());
+      await db.exec('reset role'); await db.query("update trip_headers set status='active' where trip_id=$1",[TRIP]);
+      await signIn(OWNER);
+      const row = (await insertPlan()).rows[0];
+      assert.equal(row.body.confirmedBy,OWNER);
+      await denied(() => insertPlan({...planBody(),id:id()}));
+      await denied(() => db.query('update tracklog_operation_plans set body=body'));
+      await denied(() => db.query('delete from tracklog_operation_plans'));
+      await signIn(OTHER); assert.equal((await db.query('select * from tracklog_operation_plans')).rows.length,0);
+      assert.equal(await snapshot(),initial);
     });
   } finally { await db.close(); }
 });
