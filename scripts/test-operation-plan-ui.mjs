@@ -93,7 +93,7 @@ class Query {
     if (this.mode !== 'select') {
       let row = clone(this.row);
       if (this.table === 'tracklog_operation_plans') {
-        row.body = { ...row.body, confirmedBy: adminId, confirmedAt: '2026-11-28T23:00:00.000Z' };
+        row.body = { ...row.body, confirmedBy: fixture.ownerRegistration ? ownerId : adminId, confirmedAt: '2026-11-28T23:00:00.000Z' };
       }
       if (this.mode === 'insert' && map.has(row.id)) return { data: null, error: { message: 'synthetic conflict' } };
       if (!map.has(row.id)) map.set(row.id, row);
@@ -217,7 +217,7 @@ async function mount(entry = '/operation-plan') {
 }
 async function reset({ cached = false } = {}) {
   await unmount();
-  fixture.unreachable=false; fixture.offline = false; fixture.loseResponse = false; fixture.calls.length = 0; fixture.watchCalls = 0; fixture.clearCalls = 0;
+  fixture.ownerRegistration=false; fixture.unreachable=false; fixture.offline = false; fixture.loseResponse = false; fixture.calls.length = 0; fixture.watchCalls = 0; fixture.clearCalls = 0;
   fixture.failEventId = null; fixture.now = jst('09:00'); fixture.position = { lat: 0, lng: 0, accuracy: 8 }; fixture.deferPosition = false; fixture.queuedPositions.length = 0;
   fixture.links.length=0; fixture.plans.clear(); fixture.plans.set(planId, asServerPlan()); fixture.events.clear();
   callsToSender=0; sent=[]; posted.clear(); fixture.dropAfterCommit=false; fixture.user=ownerId; fixture.native=true; fixture.sdkUser=false; fixture.approval='approved'; fixture.active=true;
@@ -482,6 +482,33 @@ test('official work, route, report and scoped reconnect', async t => {
     await mount(); assert.ok(!screenText().includes(planBody.serviceNumber));
     await assert.rejects(()=>app.readOperationContext());
     fixture.sdkUser=true; await mount(); assert.ok(screenText().includes(planBody.serviceNumber),screenText());
+  });
+  await t.test('driver registers own active trip from the normal screen; lost response reads back once', async () => {
+    await reset(); fixture.plans.clear(); fixture.ownerRegistration=true;
+    await mount();
+    assert.match(screenText(), /自分で工程表を登録/);
+    const form = () => rendered.root.findByType('form');
+    assert.equal(form().findAllByType('fieldset')[0].props.disabled,true);
+    await act(async () => {
+      const [confirm] = rendered.root.findAllByType('input').filter(el => el.props.type === 'checkbox');
+      confirm.props.onChange({target:{checked:true}});
+    });
+    await act(async () => {
+      const values = ['架空便', '架空倉庫A', '2026-11-29T09:00', '2026-11-29T08:45', '2026-11-29T09:15', '0, 0'];
+      form().findAllByType('input').forEach((input,i) => input.props.onChange({target:{value:values[i]}}));
+    });
+    fixture.loseResponse=true;
+    await act(async () => { form().props.onSubmit({preventDefault(){}}); await drain(); });
+    await settle();
+    assert.match(screenText(), /保存結果を確認しました/);
+    assert.equal(fixture.plans.size,1);
+    const [saved]=fixture.plans.values();
+    assert.equal(saved.trip_id,tripId); assert.equal(saved.device_id,deviceId); assert.equal(saved.body.confirmedBy,ownerId);
+    assert.equal(saved.body.stops[0].scheduledAt,jst('09:00'));
+    assert.equal(fixture.watchCalls,0);
+    assert.equal(fixture.calls.filter(x=>x.table==='tracklog_operation_plans' && x.mode==='upsert').length,1);
+    assert.equal((await works()).length,0);
+    assert.equal((await cache.plans.get(saved.id)).body.serviceNumber,'架空便');
   });
   await t.test('registration requires independently supplied trip ID and administrator confirmation',async()=>{
     await reset(); fixture.plans.clear(); await mount('/admin/operation-plan');

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { liveQuery } from 'dexie';
 import { onDriverAuthStateChange } from '../../services/remoteAuth';
 import { Link, useLocation } from 'react-router-dom';
+import OwnerOperationPlanForm from './OwnerOperationPlanForm';
 import { PreTripPlanPreview } from './PreTripPlanPreview';
 import { derivePairs, type WorkEvent, type WorkKind, type WorkPair } from './model';
 import {
@@ -12,6 +13,7 @@ import {
   readOperationContext,
   readRemotePlan,
   recordOperation,
+  registerDriverPlan,
   retryOfficialSync,
   verifyRemoteTarget,
   PlanTransportUnavailable,
@@ -197,7 +199,7 @@ export default function OperationPlanScreen() {
       return;
     }
     await updateLocal(selected, generation);
-    if (mounted.current && generation === viewGeneration.current) setMessage('運行係が確認した工程表を読み込みました。');
+    if (mounted.current && generation === viewGeneration.current) setMessage('確認済みの工程表を読み込みました。');
   });
 
   const record = (kind: WorkKind, edge: 'start' | 'end') => {
@@ -290,6 +292,21 @@ export default function OperationPlanScreen() {
               <p className="settings-note">便番号とは別の、今回の運行を識別するIDです。</p>
               <code style={{ display: 'block', userSelect: 'all', overflowWrap: 'anywhere', padding: '8px 0' }}>{context.tripId}</code>
             </details>}
+            {context?.tripId && !plan && !loading && <details key={context.tripId}>
+              <summary style={{ minHeight: 44, cursor: 'pointer' }}>自分で工程表を登録</summary>
+              <label><input type="checkbox" checked={parked} onChange={e => confirmParked(e.target.checked)} /> 現在、停車中です</label>
+              <OwnerOperationPlanForm tripId={context.tripId} disabled={!parked || busy}
+                onRegister={draft => void run('工程表の登録', async generation => {
+                  const current = () => parkedRef.current && mounted.current && generation === viewGeneration.current && document.visibilityState === 'visible';
+                  const saved = await registerDriverPlan(draft, current);
+                  if (!current()) return;
+                  await updateLocal(saved, generation);
+                  if (current()) {
+                    setMessage('この便の工程表を登録し、保存結果を確認しました。');
+                    confirmParked(false);
+                  }
+                })} />
+            </details>}
             {context?.tripId && <button className="pill-link" type="button" style={actionStyle} disabled={busy || loading} onClick={() => void load()}>
               {busy ? '処理しています…' : '計画を読み込む'}
             </button>}
@@ -305,7 +322,7 @@ export default function OperationPlanScreen() {
             <div>
               <h2 style={{ margin: '0 0 8px' }}>{plan.body.serviceNumber}</h2>
               {plan.body.verificationId && <p className="settings-note" style={{ margin: '0 0 8px' }}>検証識別子 {plan.body.verificationId}</p>}
-              <p className="settings-note" style={{ margin: 0 }}>運行係確認日時 {new Date(plan.body.confirmedAt).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' })}</p>
+              <p className="settings-note" style={{ margin: 0 }}>工程表の確認日時 {new Date(plan.body.confirmedAt).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' })}</p>
             </div>
             <div style={gridStyle}>
               <section className="card" style={{ padding: 14 }}><h2 style={{ fontSize: 14, marginTop: 0 }}>現在の工程</h2><strong>{current}</strong></section>
@@ -371,7 +388,7 @@ export default function OperationPlanScreen() {
               ))}</ul> : <p>確認待ちはありません。</p>}
             </section>
           </>
-        ) : !loading && !readOnly && context?.tripId && !plan ? <p>まだ予定は表示されていません。運行係が登録したら「計画を読み込む」を押してください。</p> : null}
+        ) : !loading && !readOnly && context?.tripId && !plan ? <p>まだ予定は表示されていません。「自分で工程表を登録」から入力するか、登録済みの計画を読み込んでください。</p> : null}
       </div>
     </div>
   );
