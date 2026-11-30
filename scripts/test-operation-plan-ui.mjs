@@ -249,6 +249,46 @@ const works=async()=>(await rows()).filter(e=>/^(un)?load_(start|end)$/.test(e.t
 async function wake(target=window, name='online') {
   await act(async()=>{target.dispatchEvent(new Event(name)); await drain(); await drain();});
 }
+test('出発前メモは圏外で保存・再表示でき、正式記録と混ざらない', async () => {
+  await reset();
+  await app.db.events.clear();
+  const data = new Map();
+  window.localStorage = {
+    getItem: key => data.get(key) ?? null,
+    setItem: (key, value) => data.set(key, value),
+    removeItem: key => data.delete(key),
+  };
+  try {
+    fixture.offline = true;
+    await mount();
+    assert.ok(screenText().includes('出発前の予定メモ'));
+    const note = '架空倉庫A 09:00 積込\n架空倉庫B 10:00 荷卸し';
+    await act(async () => { rendered.root.findByType('textarea').props.onChange({target:{value:note}}); });
+    await click('この端末に保存');
+    await mount();
+    assert.ok(screenText().includes(note));
+    assert.equal(rendered.root.findAllByType('button').some(b => /積込開始|計画を読み込む/.test(flatten(b.children))), false);
+    assert.equal(fixture.watchCalls, 0);
+    assert.equal(fixture.calls.length, 0);
+    assert.equal(await app.db.events.count(), 0);
+
+    await app.db.events.bulkAdd(['aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',tripId].map((id,i) =>
+      ({id,tripId:id,type:'trip_start',ts:new Date(jst(i ? '08:00':'07:00')).toISOString(),extras:{odoKm:1000}})));
+    await settle();
+    assert.ok(screenText().includes('進行中の運行をひとつに特定できません'));
+    assert.ok(!screenText().includes(note));
+    await app.db.events.clear();
+    await settle();
+    assert.ok(screenText().includes(note));
+    await click('このメモを消す');
+    await mount();
+    assert.ok(!screenText().includes(note));
+    assert.equal(data.size, 0);
+  } finally {
+    delete window.localStorage;
+  }
+});
+
 test('official work, route, report and scoped reconnect', async t => {
   await t.test('explicit entry loads verified plan, parked confirmation gates buttons',async()=>{
     await reset(); await mount();
@@ -428,10 +468,14 @@ test('official work, route, report and scoped reconnect', async t => {
   await t.test('closed or ambiguous local trip never becomes initial target',async()=>{
     await reset({cached:true});
     await app.db.events.add({id:crypto.randomUUID(),type:'trip_end',tripId,ts:new Date().toISOString(),syncStatus:'pending'});
-    await mount(); assert.ok(!screenText().includes('架空倉庫A')); assert.ok(button('計画を読み込む').props.disabled);
+    await mount(); assert.ok(!screenText().includes('架空倉庫A'));
+    assert.ok(screenText().includes('出発前の予定メモ'));
+    assert.equal(buttons().some(b => flatten(b.children).includes('計画を読み込む')), false);
     await reset({cached:true});
     await app.db.events.add({id:crypto.randomUUID(),type:'trip_start',tripId:crypto.randomUUID(),ts:new Date().toISOString(),syncStatus:'pending'});
-    await mount(); assert.ok(!screenText().includes('架空倉庫A')); assert.ok(button('計画を読み込む').props.disabled);
+    await mount(); assert.ok(!screenText().includes('架空倉庫A'));
+    assert.ok(screenText().includes('進行中の運行をひとつに特定できません'));
+    assert.equal(buttons().some(b => flatten(b.children).includes('計画を読み込む')), false);
   });
   await t.test('browser has its own session; native offline authorization cannot be borrowed',async()=>{
     await reset({cached:true}); fixture.native=false; fixture.sdkUser=false;

@@ -11,7 +11,7 @@ import { parsePlan, derivePairs, type Plan, type Fix, type WorkEvent, type WorkP
 import { equalContent } from './equal';
 
 export type StoredPlan = { id: string; deviceId: string; ownerUserId: string; body: Plan; links?: StopLink[] };
-type Context = { deviceId: string; ownerUserId: string; tripId: string | null };
+type Context = { deviceId: string; ownerUserId: string; tripId: string | null; noOpenTrip: boolean };
 class PlanCache extends Dexie {
   plans!: Table<StoredPlan, string>;
   constructor() {
@@ -37,15 +37,15 @@ async function activeTrip(owner: string, device: string) {
   const open = starts.filter(e => !closed.has(e.tripId));
   const [start] = open;
   if (open.length !== 1 || (start.ownerUserId && start.ownerUserId !== owner)
-      || (start.originDeviceId && start.originDeviceId !== device)) return null;
-  return start.tripId;
+      || (start.originDeviceId && start.originDeviceId !== device)) return { tripId: null, noOpenTrip: open.length === 0 };
+  return { tripId: start.tripId, noOpenTrip: false };
 }
 async function localContext(owner: string, device: string): Promise<Context> {
   const [bound, registered, approved] = await db.meta.bulkGet(['remoteSyncBoundUserId', 'device_id', 'driver_approval_status']);
   if (bound?.value !== owner || registered?.value !== device || approved?.value !== 'approved') {
     throw new Error('正式同期の本人・承認端末を確認してください。');
   }
-  return { ownerUserId: owner, deviceId: device, tripId: await activeTrip(owner, device) };
+  return { ownerUserId: owner, deviceId: device, ...await activeTrip(owner, device) };
 }
 export async function readOperationContext(): Promise<Context> {
   const native = await getDriverStartupContext();
